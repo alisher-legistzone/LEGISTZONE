@@ -123,6 +123,7 @@ nav.topbar::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height
   transition:transform .2s ease,box-shadow .25s ease,background .25s,border-color .25s;display:inline-flex;align-items:center;justify-content:center;gap:8px;overflow:hidden;white-space:nowrap}
 .btn:hover{border-color:var(--cyan);background:rgba(0,240,255,.12);transform:translateY(-2px)}
 .btn:active{transform:translateY(0) scale(.98)}
+.btn:disabled,.btn[disabled]{opacity:.45;cursor:not-allowed;filter:grayscale(.6);transform:none!important;box-shadow:none}
 .btn-primary{border:0;color:#02101c;font-weight:800;background:linear-gradient(135deg,#00f0ff 0%,#3b82f6 100%);box-shadow:0 10px 30px -6px rgba(0,240,255,.55),inset 0 1px 0 rgba(255,255,255,.45)}
 .btn-primary:hover{color:#02101c;background:linear-gradient(135deg,#5ff7ff 0%,#60a5fa 100%);box-shadow:0 16px 40px -6px rgba(0,240,255,.7)}
 .btn-primary::after,.btn-ghost-shine::after{content:"";position:absolute;top:0;left:-60%;width:40%;height:100%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.55),transparent);transform:skewX(-20deg);transition:left .7s ease}
@@ -1547,6 +1548,11 @@ document.querySelectorAll('.term').forEach(function(t){ t.setAttribute('tabindex
 
 /* ---------- STATE ---------- */
 var STORE='shadowx_3d_state_v2';
+function SEED_APPROVED(){ return {
+  id:'VULN-779', projectId:'T-103', project:'EduCloud LMS Portal', hacker:'CipherK', type:'Stored XSS (Cross-Site Scripting)',
+  cvss:'6.1 MEDIUM', vector:'CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N', bounty:400, status:'approved', createdAt:Date.now()-3*86400e3,
+  poc:'POST /api/forum/post  body: <img src=x onerror=alert(document.domain)> -> boshqa foydalanuvchida skript bajarildi.\n\n// Patch: chiqishda HTML-escape + Content-Security-Policy'
+}; }
 function defaultState(){
   return {
     escrowBalance: 4250, hackerEarnings: 1850,
@@ -1562,7 +1568,7 @@ function defaultState(){
       id:'VULN-804', projectId:'T-101', project:'PayUzbek Core API', hacker:'NightFox', type:'IDOR (Broken Object Level Auth)',
       cvss:'8.1 HIGH', vector:'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N', bounty:750, status:'pending', createdAt:Date.now()-2*3600e3,
       poc:'GET /api/v2/user/export?invoiceId=1042 -> 200 OK (begona foydalanuvchi hisob-fakturasi qaytdi).\n\n// Tavsiya etilgan Patch:\nif (req.user.id !== invoice.ownerId) {\n  return res.status(403).json({ error: "Forbidden" });\n}'
-    }],
+    }, SEED_APPROVED()],
     messages: [
       { role:'system', text:'ShadowX yopiq kanali faol. Shaxsiy kontaktlar va tashqi havolalar avtomatik yashiriladi.', time:'10:02' },
       { role:'hacker', text:'Assalomu alaykum! staging-api.payuzbek.uz Sandbox’ida IDOR zaifligini topdim, Patch kodi bilan #VULN-804 hisobotini yubordim.', time:'10:14' },
@@ -1619,6 +1625,7 @@ function load(){
     ['activeTargetId','ndaSignedAt','selectedHacker'].forEach(function(k){ if(typeof d[k]==='string') state[k]=d[k]; });
     ['projects','reports','messages','logs','certs'].forEach(function(k){ if(Array.isArray(d[k]) && d[k].length) state[k]=d[k]; });
     if(d.signed && typeof d.signed==='object') state.signed=d.signed;
+    if(!state.reports.some(function(r){return r.id==='VULN-779';})) state.reports.push(SEED_APPROVED());
     if(!state.logs.every(function(l){return l.hash;})) rebuildChain();
   }catch(e){}
 }
@@ -1999,17 +2006,19 @@ function renderClientReports(){
   }).join('');
   tickSla(); renderOwasp(); renderLeaderboard(); if(typeof renderCert==='function'&&$('certScale')) renderCert(); if(currentDoc==='akt') renderNda();
 }
-$('clientReportsList').addEventListener('click',function(e){
-  var a=e.target.closest('[data-approve]'), d=e.target.closest('[data-dispute]');
-  if(a){
-    var r=state.reports.find(function(x){return x.id===a.getAttribute('data-approve');}); if(!r||r.status!=='pending') return;
+function approveReport(id){
+    var r=state.reports.find(function(x){return x.id===id;}); if(!r||r.status!=='pending') return false;
     r.status='approved';
     state.escrowBalance=Math.max(0,state.escrowBalance-r.bounty); state.hackerEarnings+=r.bounty;
     var p=state.projects.find(function(x){return x.id===r.projectId;}); if(p) p.remaining=Math.max(0,(p.remaining==null?p.bounty:p.remaining)-r.bounty);
     addLog('[ESCROW] #'+r.id+' tasdiqlandi — '+money(r.bounty)+' '+r.hacker+' hisobiga o‘tkazildi','ok');
     updateBalances(); renderClientReports(); renderMarketplace(); save();
     toast('Escrow tasdiqlandi! '+money(r.bounty)+' '+r.hacker+' hisobiga o‘tdi.','ok');
-  }
+    return true;
+}
+$('clientReportsList').addEventListener('click',function(e){
+  var a=e.target.closest('[data-approve]'), d=e.target.closest('[data-dispute]');
+  if(a){ approveReport(a.getAttribute('data-approve')); }
   if(d){
     var r2=state.reports.find(function(x){return x.id===d.getAttribute('data-dispute');}); if(!r2||r2.status!=='pending') return;
     r2.status='dispute';
@@ -2468,7 +2477,7 @@ function renderCert(){
   if(ap.some(function(r){return r.id===cur;})) sel.value=cur;
   $('certCtlHof').style.display=currentCert==='hof'?'':'none'; $('certCtlLoa').style.display=currentCert==='loa'?'':'none';
   var d=certData();
-  if(!d){ $('certScale').innerHTML='<div class="sxc" style="width:1123px;height:794px;display:grid;place-items:center;font-family:Arial;font-size:26px;color:#64748b;text-align:center;padding:80px">Sertifikat faqat tasdiqlangan zaiflik uchun beriladi.<br><br><span style="font-size:20px">Kompaniya portalida hisobotni tasdiqlang → sertifikat shu yerda paydo bo‘ladi.</span></div>'; $('certIssueBtn').disabled=true; }
+  if(!d){ $('certScale').innerHTML='<div class="sxc" style="width:1123px;height:794px;display:grid;place-items:center;font-family:Arial;font-size:26px;color:#64748b;text-align:center;padding:80px">Sertifikat faqat tasdiqlangan zaiflik uchun beriladi.<br><br><span style="font-size:20px">Kompaniya portalida hisobotni tasdiqlang → sertifikat shu yerda paydo bo‘ladi.</span>'+(state.reports.some(function(r){return r.status==='pending';})?'<br><br><button type="button" data-cert-approve style="font:700 22px Arial;padding:16px 30px;border:0;border-radius:14px;background:linear-gradient(135deg,#7c3aed,#0891b2);color:#fff;cursor:pointer">✓ Kutilayotgan hisobotni tasdiqlash</button>':'')+'</div>'; $('certIssueBtn').disabled=true; }
   else { $('certScale').innerHTML=certHTML(d); $('certIssueBtn').disabled=false; }
   fitCert(); renderIssued();
 }
@@ -2479,6 +2488,11 @@ function renderIssued(){
 $('issuedList').addEventListener('click',function(e){ var x=e.target.closest('[data-vid]'); if(x){ $('verifyId').value=x.getAttribute('data-vid'); verifyCert(); } });
 $('certTabs').addEventListener('click',function(e){ var b=e.target.closest('[data-cert]'); if(!b) return; currentCert=b.getAttribute('data-cert'); this.querySelectorAll('button').forEach(function(x){x.classList.toggle('on',x===b);}); renderCert(); });
 $('certReport').addEventListener('change',renderCert);
+$('certScale').addEventListener('click',function(e){
+  if(!e.target.closest('[data-cert-approve]')) return;
+  var p=state.reports.find(function(r){return r.status==='pending';});
+  if(p && approveReport(p.id)){ $('certReport').value=p.id; renderCert(); }
+});
 window.addEventListener('resize',fitCert);
 $('certIssueBtn').addEventListener('click',function(){
   var d=certData(); if(!d) return;
